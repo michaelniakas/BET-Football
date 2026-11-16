@@ -14,6 +14,7 @@ from fastapi.testclient import TestClient
 from api import migrate, worker
 from api.ledgers import CsvLedgers, PostgresLedgers
 from api.main import from_env
+from tests.conftest import ContractClient
 
 
 def utc(day: int, hour: int, minute: int = 0) -> datetime:
@@ -79,6 +80,28 @@ def test_run_once_exports_runs_and_writes_back(pg: PostgresLedgers, ledger_dir, 
         assert got[want.columns[-1]].notna().sum() == want[want.columns[-1]].notna().sum()
         assert len(backup.read(s)) == len(want)
 
+    # The site's "last checked": what this run changed per strategy, and whether the job ran clean.
+    assert outcome(pg) == {"1x2": (len(full["1x2"]) - 10, 10, exit_code == 0),
+                           "ou25": (len(full["ou25"]), 0, exit_code == 0)}
+    assert all(abs(datetime.now(UTC) - r["finished_at"]) < timedelta(minutes=1) for r in pg.last_runs().values())
+    worker.run_once(pg, tmp_path, fake_job(ledger_dir))             # nothing new: still a run, and the latest
+    assert outcome(pg) == {"1x2": (0, 0, True), "ou25": (0, 0, True)}
+
+
+def outcome(pg: PostgresLedgers) -> dict[str, tuple[int, int, bool]]:
+    return {s: (r["added"], r["settled"], r["ok"]) for s, r in pg.last_runs().items()}
+
+
+def test_a_run_with_no_fixtures_at_all_is_still_a_run(pg: PostgresLedgers, tmp_path):
+    assert pg.last_runs() == {}                                     # before the first run
+    assert worker.run_once(pg, tmp_path, [sys.executable, "-c", "pass"])
+    assert outcome(pg) == {"1x2": (0, 0, True), "ou25": (0, 0, True)}
+
+
+def test_a_database_one_migration_behind_has_no_runs_to_show(pg: PostgresLedgers, pg_url: str):
+    migrate.down(pg_url)            # a web service deployed before the worker applied 0009
+    assert pg.last_runs() == {}
+
 
 def runs(url: str) -> list[datetime]:
     with psycopg.connect(url) as conn:
@@ -111,6 +134,16 @@ def test_a_job_that_exits_non_zero_is_saved_and_not_run_again(pg: PostgresLedger
     assert not (tmp_path / "seen").exists()
 
 
+def test_a_run_that_could_not_be_recorded_is_still_done(pg: PostgresLedgers, pg_url: str, ledger_dir, tmp_path,
+                                                        monkeypatch):
+    def fails(*args):
+        raise psycopg.OperationalError("the connection dropped")
+    monkeypatch.setattr(PostgresLedgers, "record_run", fails)
+    worker.tick(pg_url, tmp_path, utc(11, 12), fake_job(ledger_dir))
+    assert runs(pg_url) == [utc(10, 7)]             # not due again: an hourly repeat would log at odd hours
+    assert len(pg.read("1x2")) == len(CsvLedgers(ledger_dir).read("1x2"))
+
+
 def test_a_job_killed_by_the_timeout_writes_nothing_back_and_stays_due(pg: PostgresLedgers, pg_url: str, ledger_dir,
                                                                        tmp_path, monkeypatch):
     monkeypatch.setattr(worker, "JOB_TIMEOUT", 1)
@@ -121,7 +154,7 @@ def test_a_job_killed_by_the_timeout_writes_nothing_back_and_stays_due(pg: Postg
         worker.tick(pg_url, tmp_path, now, hangs)
     assert (tmp_path / "seen").exists()             # it had left its CSVs in model/paper before it hung
     assert pg.read("1x2").empty
-    assert runs(pg_url) == []
+    assert runs(pg_url) == [] and pg.last_runs() == {}
     worker.tick(pg_url, tmp_path, now + worker.RETRY, fake_job(ledger_dir))
     assert runs(pg_url) == [utc(10, 7)]
 
@@ -132,6 +165,22 @@ def test_app_reads_postgres_when_database_url_is_set(pg_ledger_url: str, ledger_
     catalog = TestClient(from_env()).get("/api/v1/catalog").json()
     assert {s["id"]: s["ledger"]["matches"] for s in catalog["strategies"]} == {
         s: len(CsvLedgers(ledger_dir).read(s)) for s in ("ou25", "1x2")}
+
+
+def test_catalog_says_when_the_job_last_ran_and_runs_next(pg: PostgresLedgers, pg_url: str, ledger_dir, tmp_path,
+                                                          monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", pg_url)
+    seed_unsettled(pg, ledger_dir, keep=10)
+    worker.run_once(pg, tmp_path, fake_job(ledger_dir, exit_code=1))
+    before = datetime.now(UTC)
+    catalog = ContractClient(from_env(), raise_server_exceptions=False).get("/api/v1/catalog").json()
+    last = {s["id"]: s["ledger"]["last_run"] for s in catalog["strategies"]}
+    assert {k: v for k, v in last["1x2"].items() if k != "finished_at"} == {"added": 70, "settled": 10, "ok": False}
+    assert datetime.fromisoformat(last["1x2"]["finished_at"]) == pg.last_runs()["1x2"]["finished_at"]
+    assert last["ou25"]["added"] == 72
+    # The worker's own schedule, not a second copy of it.
+    assert datetime.fromisoformat(catalog["next_run_at"]) in (worker.next_slot(before),
+                                                              worker.next_slot(datetime.now(UTC)))
 
 
 ODDS = worker.INGEST["odds"]

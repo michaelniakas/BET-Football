@@ -49,6 +49,8 @@ def test_catalog(client):
     assert by_id["ou25"]["books"] == ["avg", "max", "b365"]          # ps has no odds in the ledger
     assert by_id["ou25"]["default_min_edge"] == 0.06
     assert by_id["ou25"]["ledger"]["last_logged_at"].endswith("Z")
+    # No worker runs the job on these ledgers: the fixtures were saved, not logged by a run.
+    assert by_id["ou25"]["ledger"]["last_run"] is None and c["next_run_at"] is None
     assert c["snapshot_books"] == ["avg", "max", "b365"]
     assert c["live_odds"] == {"configured": False, "ttl_seconds": 600}
     assert len(c["leagues"]) == 16

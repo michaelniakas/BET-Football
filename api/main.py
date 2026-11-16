@@ -11,7 +11,7 @@ import math
 import os
 import re
 from collections.abc import Callable
-from datetime import date
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Annotated, Any, get_args
 
@@ -25,7 +25,7 @@ from starlette.exceptions import HTTPException
 
 from model.paper import PAPER_DIR
 
-from . import usecases as uc
+from . import usecases as uc, worker
 from .contract import (BetStatus, Book, Catalog, EdgeSweep, Health, League, OptimizeRequest, OptimizeResponse,
                        PickPage, PredictionPage, ProbabilityReport, ResultsSummary,
                        SettledFixturePage, SnapshotBook)
@@ -115,7 +115,8 @@ def _both(*fields: str) -> set[str]:
 
 def create_app(ledgers: uc.Ledgers, odds: uc.LiveOdds,
                today: Callable[[], pd.Timestamp] = lambda: pd.Timestamp.today().normalize(),
-               web: Path | None = None) -> FastAPI:
+               web: Path | None = None, next_run: Callable[[datetime], datetime] | None = None) -> FastAPI:
+    """`next_run`: the paper job's first scheduled run after a time, where a worker runs it."""
     app = FastAPI(title="BET-Football API", openapi_url=None, docs_url=None, redoc_url=None)
 
     @app.middleware("http")
@@ -187,7 +188,7 @@ def create_app(ledgers: uc.Ledgers, odds: uc.LiveOdds,
 
     @app.get("/api/v1/catalog")
     def catalog() -> Catalog:
-        body = uc.catalog(ledgers, odds)
+        body = uc.catalog(ledgers, odds, next_run(datetime.now(UTC)) if next_run else None)
         body["snapshot_books"] = list(get_args(get_args(SnapshotBook.__value__)[0]))  # Annotated[Literal[...], ...]
         return clean(body)
 
@@ -271,4 +272,6 @@ def from_env() -> FastAPI:
         log.warning("no frontend build at %s: serving the API only", WEB_DIST)
     url = os.environ.get("DATABASE_URL")
     ledgers = PostgresLedgers(url) if url else GithubLedgers(GITHUB_MAIN, CsvLedgers(PAPER_DIR))
-    return create_app(ledgers, LiveOddsCache(os.environ.get("ODDS_API_KEY", "")), web=web)
+    # The worker runs the job only on the Postgres ledgers.
+    return create_app(ledgers, LiveOddsCache(os.environ.get("ODDS_API_KEY", "")), web=web,
+                      next_run=worker.next_slot if url else None)

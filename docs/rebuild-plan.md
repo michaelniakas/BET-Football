@@ -85,6 +85,32 @@ item D), which builds on it:
 Rejected: building `ui-plain` now (Michalis's plan, broader: verdict page, stake limits, frontend tests); a red
 "behind" badge (the text calls it normal).
 
+**Picks says when the job last looked (2026-11-16, Nikos)**. The header read "Updated 14 Nov, 12:18" two days after a
+run that settled 9 games: it showed when the newest match was *logged* (`ledger.last_logged_at`), not when the job last
+ran, and "Matchday Mon 16 Nov" above "No bet clears the bar" read as a matchday without matches.
+- Every run of the paper job that saves the ledgers, a scheduled slot or `python -m api.worker once`, leaves one row per
+  strategy in `ledger_runs` (migration 0009): when it finished, matches logged, results added, and whether the job
+  exited clean (`ok`: one value for the run, the job does not say which strategy failed). A run killed by the timeout
+  saves nothing and leaves no row. The row is written last; failing to write it is logged and the run still counts
+  (a raise would leave the slot due and the job would run again within the hour).
+- The catalog carries it as `ledger.last_run` (null until the first recorded run) and `next_run_at`, taken from the
+  worker's own schedule (`api.worker.next_slot`; null without `DATABASE_URL`, where no worker runs the job). It is
+  the schedule, not the worker's state: a stopped worker, or one retrying a run that raised, still shows the next slot.
+- Picks shows: "Last checked Mon 16 Nov, 17:26" (amber, "hit an error", when `ok` is false; "Last predictions logged
+  …" until a run is recorded), the number of coming matches as the headline, and four facts: match days, what the last
+  check changed, the next check, matches logged so far. With no coming match it says "None logged yet" and no reason:
+  the count is also zero between the last logged game and the next run. "N finished matches updated" is `settled`,
+  which also counts a final score added to a row that had its result. The empty bets card says how many coming
+  matches there are and links to their list.
+- Times are in the reader's time zone, 24-hour in both languages.
+Deploy the worker first (it applies 0009), then the web service. A web service ahead of the migration serves
+`last_run` null (the header falls back to "Last predictions logged …") instead of failing the catalog. Rollback: the
+previous web and worker deployments; `ledger_runs` stays, the old code ignores it (`migrate down` would need the new
+image, the old one has no `0009_ledger_runs.down.sql`).
+Rejected: only renaming the label (no last-run time); recording runs in `paper_runs` (keyed by slot: a run by hand has
+none, and it has no counts); one row per strategy overwritten each run (the history is what shows a week of failed
+runs, as on 11–14 Nov); an index on `ledger_runs` (~4 rows a week, one query).
+
 ### Phase 3: Job on Toft
 - Postgres service (volume + backups); schema with constraints, e.g. `UNIQUE (strategy, match_date, home, away)`; reversible migration.
 - One-off CSV → Postgres import; `LedgerRepository` Postgres implementation.

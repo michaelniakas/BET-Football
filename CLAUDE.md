@@ -6,6 +6,11 @@ with what was rejected) and add a line below.
 
 ## Decisions that constrain code (newest first)
 
+- **2026-11-16: "last checked" on Picks is the paper job's last run, not the last logged match.** Every run that saves
+  the ledgers (scheduled or `python -m api.worker once`) adds a row per strategy to `ledger_runs` (migration 0009);
+  the catalog serves it as `ledger.last_run`, with `next_run_at` from `api.worker.next_slot`. Deploy the worker before
+  the web service. `docs/rebuild-plan.md`, "Picks says when the job last looked".
+
 - **2026-11-13: the UI calls a difference only beyond chance**: two standard errors, for the bets board (`roi_se`) and
   model accuracy (`log_loss_gap_se`); otherwise "Too early to tell". Every page carries the paper-bets/18+ notice with
   the regulator's support link. `docs/rebuild-plan.md`, "Honesty and safety minimum"; Michalis's `ui-plain` builds on it.

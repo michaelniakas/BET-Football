@@ -10,7 +10,8 @@ from api import migrate
 from tests.conftest import FIXTURES
 
 TABLES = {"ledger_1x2", "ledger_ou25", "paper_runs", "competitions", "teams", "team_aliases", "fixtures", "models",
-          "predictions", "odds_snapshots", "market_probs", "v_ledger_1x2", "v_ledger_ou25", "unmapped_names", "fixture_refs"}
+          "predictions", "odds_snapshots", "market_probs", "v_ledger_1x2", "v_ledger_ou25", "unmapped_names", "fixture_refs",
+          "ledger_runs"}
 
 
 def tables(url: str) -> set[str]:
@@ -190,6 +191,11 @@ BAD_NORMALIZED = {
     "predicted at kick-off": KICKOFF + PRED + "'2026-11-08 15:00Z', '{0.6,0.4}')",
     "predicted after kick-off": KICKOFF + PRED + "'2026-11-08 15:01Z', '{0.6,0.4}')",
     "predicted after the moved game's kick-off": NEAR + PRED + "'2026-11-07 16:00Z', '{0.6,0.4}')",
+    # 0009
+    "run of an unknown strategy": "INSERT INTO ledger_runs (strategy, added, settled, ok) VALUES ('btts', 0, 0, true)",
+    "run that removed rows": "INSERT INTO ledger_runs (strategy, added, settled, ok) VALUES ('1x2', -1, 0, true)",
+    "run that unsettled rows": "INSERT INTO ledger_runs (strategy, added, settled, ok) VALUES ('1x2', 0, -1, true)",
+    "run without an outcome": "INSERT INTO ledger_runs (strategy, added, settled) VALUES ('1x2', 0, 0)",
 }
 
 GOOD_NORMALIZED = {
@@ -211,6 +217,8 @@ GOOD_NORMALIZED = {
         + "'2026-11-07 16:00Z', '{0.6,0.4}')",
     "kick-off moved before a stored prediction": PRED + "'2026-11-07 20:00Z', '{0.6,0.4}'); "
         "UPDATE fixtures SET kickoff = '2026-11-07 19:00Z'",
+    # 0009
+    "run that changed nothing": "INSERT INTO ledger_runs (strategy, added, settled, ok) VALUES ('ou25', 0, 0, false)",
 }
 
 
@@ -221,12 +229,14 @@ def test_down_removes_untimed_and_closing_prices_only(fixture_row: psycopg.Conne
                                           (1, '1x2', NULL, 'the-odds-api', 'b365', '2026-11-08Z', '{2,3.4,4}', 'closing')
     """)
     fixture_row.commit()
+    assert migrate.down(pg_url) == "0009_ledger_runs"
     assert migrate.down(pg_url) == "0008_on_time_record"
     assert migrate.down(pg_url) == "0007_before_kickoff"
     assert migrate.down(pg_url) == "0006_untimed_odds"
     with psycopg.connect(pg_url) as conn:
         assert conn.execute("SELECT bookmaker, captured_at IS NOT NULL FROM odds_snapshots").fetchall() == [("avg", True)]
-    assert migrate.up(pg_url) == ["0006_untimed_odds", "0007_before_kickoff", "0008_on_time_record"]
+    assert migrate.up(pg_url) == ["0006_untimed_odds", "0007_before_kickoff", "0008_on_time_record",
+                                  "0009_ledger_runs"]
 
 
 def test_old_worker_insert_still_works(fixture_row: psycopg.Connection):
@@ -254,6 +264,7 @@ def test_down_removes_international_data_only(fixture_row: psycopg.Connection, p
         INSERT INTO paper_runs (job, slot) VALUES ('espn', '2026-11-12 06:00Z'), ('paper', '2026-11-10 07:00Z');
     """)
     fixture_row.commit()
+    assert migrate.down(pg_url) == "0009_ledger_runs"
     assert migrate.down(pg_url) == "0008_on_time_record"
     assert migrate.down(pg_url) == "0007_before_kickoff"
     assert migrate.down(pg_url) == "0006_untimed_odds"

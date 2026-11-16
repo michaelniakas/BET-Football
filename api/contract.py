@@ -155,25 +155,22 @@ class LiveOdds(BaseModel):
     ]
 
 
-class Ledger(BaseModel):
-    matches: Annotated[StrictInt, Field(ge=0)]
-    last_logged_at: Annotated[
-        AwareDatetime | None, Field(description='Null when the ledger is empty.')
-    ]
-
-
-class Strategy(BaseModel):
-    id: StrategyId
-    market: Market
-    leagues: list[League]
-    books: Annotated[
-        list[Book],
+class LedgerRun(BaseModel):
+    finished_at: AwareDatetime
+    added: Annotated[StrictInt, Field(description='Matches logged by this run.', ge=0)]
+    settled: Annotated[
+        StrictInt,
         Field(
-            description='Books with odds in this ledger, i.e. the useful values of `book` for this strategy.'
+            description='Logged matches that got their result or final score in this run.',
+            ge=0,
         ),
     ]
-    default_min_edge: Annotated[StrictFloat, Field(examples=[0.06])]
-    ledger: Ledger
+    ok: Annotated[
+        StrictBool,
+        Field(
+            description='False when the job ended with an error. What it had changed until then is saved and counted here, but a strategy may not have been checked. One value for the whole run, the same on every strategy.'
+        ),
+    ]
 
 
 class MatchRef(BaseModel):
@@ -544,16 +541,34 @@ class ProbabilityReport(ProbabilityScores):
     ]
 
 
-class Catalog(BaseModel):
-    strategies: list[Strategy]
-    leagues: list[League1]
-    snapshot_books: Annotated[
-        list[SnapshotBook],
+class Ledger(BaseModel):
+    matches: Annotated[StrictInt, Field(ge=0)]
+    last_logged_at: Annotated[
+        AwareDatetime | None,
         Field(
-            description='Odds sources the optimizer accepts with `source = snapshot`.'
+            description='When the newest match was logged, not when the job last ran. Null when the ledger is empty.'
         ),
     ]
-    live_odds: LiveOdds
+    last_run: Annotated[
+        LedgerRun | None,
+        Field(
+            description="The paper job's latest run, scheduled or by hand. Null when none is recorded."
+        ),
+    ]
+
+
+class Strategy(BaseModel):
+    id: StrategyId
+    market: Market
+    leagues: list[League]
+    books: Annotated[
+        list[Book],
+        Field(
+            description='Books with odds in this ledger, i.e. the useful values of `book` for this strategy.'
+        ),
+    ]
+    default_min_edge: Annotated[StrictFloat, Field(examples=[0.06])]
+    ledger: Ledger
 
 
 class SettledFixture(MatchRef):
@@ -616,3 +631,21 @@ class SettledFixturePage(Page):
 
 class EdgeSweep(BaseModel):
     rows: Annotated[list[EdgeSweepRow], Field(max_length=7)]
+
+
+class Catalog(BaseModel):
+    strategies: list[Strategy]
+    next_run_at: Annotated[
+        AwareDatetime | None,
+        Field(
+            description="When the paper job next runs on schedule: it adds finished matches' results and logs new matches. Null when no worker runs the job on this server's ledgers."
+        ),
+    ]
+    leagues: list[League1]
+    snapshot_books: Annotated[
+        list[SnapshotBook],
+        Field(
+            description='Odds sources the optimizer accepts with `source = snapshot`.'
+        ),
+    ]
+    live_odds: LiveOdds

@@ -11,6 +11,8 @@ export interface Fmt {
   eur: (x: number | null | undefined, signed?: boolean) => string;
   date: (iso: string) => string;
   dateTime: (iso: string) => string;
+  /** A moment in the reader's own time zone, with its weekday and without the year: "Tue 17 Nov, 09:00". */
+  dayTime: (iso: string) => string;
 }
 
 export function formatter(lang: Lang): Fmt {
@@ -26,6 +28,10 @@ export function formatter(lang: Lang): Fmt {
   // Match days are plain dates: format in UTC so the browser's timezone never moves them a day.
   const day = new Intl.DateTimeFormat(loc, { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
   const stamp = new Intl.DateTimeFormat(loc, { dateStyle: "medium", timeStyle: "short" });
+  // 24-hour in both languages, as kick-off times are written: el-GR alone would give "05:26 μ.μ.".
+  const dayStamp = new Intl.DateTimeFormat(loc, {
+    weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+  });
   return {
     num,
     minOdds: (x) => num(Math.ceil(x * 100 - 1e-9) / 100),
@@ -41,5 +47,6 @@ export function formatter(lang: Lang): Fmt {
     eur: (x, signed = false) => (x == null ? DASH : `${num(x, 2, signed)} €`),
     date: (iso) => day.format(new Date(`${iso}T00:00:00Z`)),
     dateTime: (iso) => stamp.format(new Date(iso)),
+    dayTime: (iso) => dayStamp.format(new Date(iso)),
   };
 }

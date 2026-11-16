@@ -78,9 +78,14 @@ def run_once(pg: PostgresLedgers, workdir: Path, job: list[str] = JOB) -> bool:
     # No bytecode on the volume: copytree keeps the image's mtimes, so a stale .pyc could outlive a deploy.
     ok = subprocess.run(job, cwd=workdir, timeout=JOB_TIMEOUT,
                         env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}).returncode == 0
-    for strategy, (added, settled) in sync.to_postgres(pg, paper).items():
+    counts = sync.to_postgres(pg, paper)
+    for strategy, (added, settled) in counts.items():
         log.info("[%s] added %d, settled %d", strategy, added, settled)
     sync.to_csv(pg, workdir / "backup")
+    try:                            # last: the ledgers and their backup are safe before the bookkeeping
+        pg.record_run(counts, ok)
+    except psycopg.Error:           # a raise here would leave the slot due, and the job would run again
+        log.exception("the run is saved, but could not be recorded in ledger_runs")
     return ok
 
 

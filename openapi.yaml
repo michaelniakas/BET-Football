@@ -579,11 +579,17 @@ components:
 
     Catalog:
       type: object
-      required: [strategies, leagues, snapshot_books, live_odds]
+      required: [strategies, next_run_at, leagues, snapshot_books, live_odds]
       properties:
         strategies:
           type: array
           items: { $ref: "#/components/schemas/Strategy" }
+        next_run_at:
+          type: [string, "null"]
+          format: date-time
+          description: >-
+            When the paper job next runs on schedule: it adds finished matches' results and logs new matches.
+            Null when no worker runs the job on this server's ledgers.
         leagues:
           type: array
           items:
@@ -624,7 +630,7 @@ components:
         default_min_edge: { type: number, examples: [0.06] }
         ledger:
           type: object
-          required: [matches, last_logged_at]
+          required: [matches, last_logged_at, last_run]
           properties:
             matches:
               type: integer
@@ -632,7 +638,32 @@ components:
             last_logged_at:
               type: [string, "null"]
               format: date-time
-              description: Null when the ledger is empty.
+              description: When the newest match was logged, not when the job last ran. Null when the ledger is empty.
+            last_run:
+              oneOf:
+                - $ref: "#/components/schemas/LedgerRun"
+                - type: "null"
+              description: The paper job's latest run, scheduled or by hand. Null when none is recorded.
+
+    LedgerRun:
+      type: object
+      description: What one run of the paper job changed in a strategy's ledger.
+      required: [finished_at, added, settled, ok]
+      properties:
+        finished_at: { type: string, format: date-time }
+        added:
+          type: integer
+          minimum: 0
+          description: Matches logged by this run.
+        settled:
+          type: integer
+          minimum: 0
+          description: Logged matches that got their result or final score in this run.
+        ok:
+          type: boolean
+          description: >-
+            False when the job ended with an error. What it had changed until then is saved and counted here, but
+            a strategy may not have been checked. One value for the whole run, the same on every strategy.
 
     MatchRef:
       type: object

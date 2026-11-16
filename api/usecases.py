@@ -64,6 +64,11 @@ class Quota:
 class Ledgers(Protocol):
     def read(self, strategy: str) -> pd.DataFrame: ...
 
+    def last_runs(self) -> dict[str, dict]:
+        """Strategy -> its latest run of the paper job (finished_at, added, settled, ok); none where no worker
+        records its runs."""
+        ...
+
 
 @dataclass(frozen=True)
 class MatchFilter:
@@ -136,8 +141,9 @@ def _metrics(bets: pd.DataFrame) -> dict:
 
 # --------------------------------------------------------------------------- catalog
 
-def catalog(ledgers: Ledgers, odds: LiveOdds) -> dict:
-    strategies = []
+def catalog(ledgers: Ledgers, odds: LiveOdds, next_run_at: datetime | None = None) -> dict:
+    """`next_run_at`: the paper job's next scheduled run, when a worker runs it."""
+    strategies, runs = [], ledgers.last_runs()
     for sid, cfg in STRATEGIES.items():
         ledger = ledgers.read(sid)
         books = [b for b in backtest.BOOKS
@@ -147,10 +153,12 @@ def catalog(ledgers: Ledgers, odds: LiveOdds) -> dict:
             "id": sid, "market": cfg["market"], "leagues": cfg["leagues"], "books": books,
             "default_min_edge": cfg["edge"],
             # The job runs on GitHub Actions, whose clock is UTC.
-            "ledger": {"matches": len(ledger), "last_logged_at": last.tz_localize("UTC") if last is not None else None},
+            "ledger": {"matches": len(ledger), "last_logged_at": last.tz_localize("UTC") if last is not None else None,
+                       "last_run": runs.get(sid)},
         })
     return {
         "strategies": strategies,
+        "next_run_at": next_run_at,
         "leagues": [{"id": k, "name": v} for k, v in LEAGUES.items()],
         "live_odds": {"configured": odds.configured, "ttl_seconds": int(odds.ttl.total_seconds())},
     }

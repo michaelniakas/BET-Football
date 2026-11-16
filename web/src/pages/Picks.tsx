@@ -8,6 +8,10 @@ import {
 // ponytail: one page of 500 upcoming fixtures; the ledgers hold ~150 a week. Paginate if they grow.
 const ALL = 500;
 
+/** The dictionary key for a count: `xNone`, `xOne` or `xMany`. */
+const counted = <P extends string>(prefix: P, n: number) =>
+  `${prefix}${n === 0 ? "None" : n === 1 ? "One" : "Many"}` as `${P}${"None" | "One" | "Many"}`;
+
 export function Picks() {
   const { t, s, rule } = useCtx();
   const path = { strategy: s.id };
@@ -23,7 +27,7 @@ export function Picks() {
 
   return (
     <>
-      <Hero summary={summary} preds={preds.data?.items} />
+      <Hero summary={summary} preds={preds.data} />
       {s.ledger.matches === 0 ? <Note>{t("ledgerEmpty")}</Note> : (
         <>
           <section className="section" style={at(1)}>
@@ -39,7 +43,14 @@ export function Picks() {
               <RuleBar />
             </div>
             <Loaded state={picks} height={280}>
-              {(page) => page.items.length === 0 ? <div className="card pad muted">{t("noPicks")}</div> : (
+              {(page) => page.items.length === 0 ? (
+                <div className="card pad muted">
+                  {!preds.data ? t("noPicks")
+                    : preds.data.total === 0 ? t("noPicksNoMatches")
+                    : <>{t(preds.data.total === 1 ? "noPicksAmongOne" : "noPicksAmongMany", { n: preds.data.total })}{" "}
+                        <a href="#upcoming">{t("seeUpcoming")}</a></>}
+                </div>
+              ) : (
                 <div className="grid-cards anim">
                   {page.items.map((p, i) => <PickCard key={matchKey(p)} p={p} i={i} />)}
                 </div>
@@ -54,30 +65,57 @@ export function Picks() {
   );
 }
 
+/** What is coming up, and when the paper job last looked and looks next: the job logs and settles, the page only reads. */
 function Hero({ summary, preds }: {
   summary: ApiState<Schemas["ResultsSummary"]>;
-  preds?: Schemas["Prediction"][];
+  preds?: Schemas["PredictionPage"];
 }) {
-  const { t, f, s } = useCtx();
-  const dates = preds?.map((p) => p.date).sort() ?? [];
+  const { t, f, s, catalog } = useCtx();
+  const dates = preds?.items.map((p) => p.date).sort() ?? [];
   const first = dates[0], last = dates[dates.length - 1];
+  const run = s.ledger.last_run;
   return (
     <header className="hero" style={at(0)}>
       <Pitch />
       <div className="hero-top">
         <div>
-          {s.ledger.last_logged_at && (
-            <span className="live"><i />{t("updated", { at: f.dateTime(s.ledger.last_logged_at), n: s.ledger.matches })}</span>
+          {run ? (
+            <span className={`live${run.ok ? "" : " warn"}`}>
+              <i />{t(run.ok ? "checkedAt" : "checkFailedAt", { at: f.dayTime(run.finished_at) })}
+            </span>
+          ) : s.ledger.last_logged_at && (     // no run on record: all the ledger itself can say
+            <span className="live"><i />{t("loggedAt", { at: f.dayTime(s.ledger.last_logged_at) })}</span>
           )}
           <h1 style={{ marginTop: 10 }}>
-            {!preds ? t("matchdayLoading")
-              : !first || !last ? t("noMatchday")
-              : t("matchday", { range: first === last ? f.date(first) : `${f.date(first)} – ${f.date(last)}` })}
+            {!preds ? t("comingLoading") : t(counted("coming", preds.total), { n: preds.total })}
           </h1>
           <p className="lede">{t("picksLede")}</p>
         </div>
         <MarketSwitch />
       </div>
+      <dl className="facts">
+        {preds && (
+          <div>
+            <dt>{t("factDays")}</dt>
+            <dd>
+              {!first || !last ? t("daysNone")
+                : first === last ? f.date(first) : `${f.date(first)} – ${f.date(last)}`}
+            </dd>
+          </div>
+        )}
+        {run && (
+          <div>
+            <dt>{t("factLastCheck")}</dt>
+            <dd>
+              {t(counted("ranResults", run.settled), { n: run.settled })}
+              {" · "}{t(counted("ranMatches", run.added), { n: run.added })}
+              {!run.ok && <>{" · "}{t("ranFailed")}</>}
+            </dd>
+          </div>
+        )}
+        {catalog.next_run_at && <div><dt>{t("factNextCheck")}</dt><dd>{f.dayTime(catalog.next_run_at)}</dd></div>}
+        <div><dt>{t("factRecord")}</dt><dd>{t("nMatches", { n: s.ledger.matches })}</dd></div>
+      </dl>
       <Loaded state={summary} height={110}>{(sum) => <BetBoard sum={sum} />}</Loaded>
     </header>
   );
@@ -212,7 +250,7 @@ function Predictions({ preds }: { preds: ApiState<Schemas["PredictionPage"]> }) 
   const { t, f, rule } = useCtx();
   const [league, setLeague] = useState<LeagueId | "">("");
   return (
-    <section className="section" style={at(3)}>
+    <section className="section" id="upcoming" style={at(3)}>
       <div className="section-head">
         <div>
           <span className="eyebrow">{t("allUpcoming")}</span>

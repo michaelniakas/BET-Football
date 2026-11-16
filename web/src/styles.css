@@ -161,6 +161,11 @@ main { min-width: 0; padding-block: 36px 120px; padding-left: max(16px, env(safe
 .live { display: inline-flex; align-items: center; gap: 8px; font-size: .78rem; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: var(--hero-muted); }
 .live i { width: 9px; height: 9px; border-radius: 50%; background: #34d68f; animation: pulse 2s infinite; flex: none; }
 .section-head .live { color: var(--muted); }
+.live.warn i { background: #ffb020; animation: none; }
+.facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 16px 28px; margin: 0; }
+.facts dt { font-size: .74rem; text-transform: uppercase; letter-spacing: .1em; color: var(--hero-muted); font-weight: 700; }
+.facts dd { margin: 4px 0 0; color: var(--hero-ink); font-size: .95rem; max-width: 44ch; }
+.facts dd::first-letter { text-transform: uppercase; }
 .hero .seg { background: rgb(255 255 255 / 9%); }
 .hero .seg button { color: var(--hero-muted); }
 .hero .seg button[aria-pressed="true"] { background: var(--hero-ink); color: var(--hero-a); }

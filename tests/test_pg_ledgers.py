@@ -321,6 +321,7 @@ def test_record_leaves_out_a_stored_prediction_made_after_kickoff(pg: PostgresLe
     main()                                                   # exit 0: late isn't a difference
     assert "[1x2] 1 logged after kick-off (as known when saved, or now), left out of v_ledger_1x2" in capsys.readouterr().out
 
+    assert migrate.down(pg_url) == "0009_ledger_runs"
     assert migrate.down(pg_url) == "0008_on_time_record"     # back in the record
     assert len(pg.read("1x2")) == len(one)
     migrate.up(pg_url)

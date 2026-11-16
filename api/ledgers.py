@@ -71,6 +71,10 @@ class CsvLedgers:
         self._cache[strategy] = (mtime, df)
         return df
 
+    def last_runs(self) -> dict[str, dict]:
+        """None: the files don't say when the job ran (`PostgresLedgers.last_runs`)."""
+        return {}
+
 
 class GithubLedgers:
     """The ledgers as last committed to GitHub `main`, so a Tue/Fri run shows without a redeploy.
@@ -104,6 +108,10 @@ class GithubLedgers:
                 df = cached[1] if cached else self._fallback.read(strategy)
             self._cache[strategy] = (self._now(), df)
             return df
+
+    def last_runs(self) -> dict[str, dict]:
+        """None: the files don't say when the job ran (`PostgresLedgers.last_runs`)."""
+        return {}
 
 
 # Strategy market -> (market, line, settled-outcome column on `fixtures`) in the normalized tables (migration 0004).
@@ -221,6 +229,26 @@ class PostgresLedgers:
                         break
             self._project(conn, strategy)
         return added, settled
+
+    def record_run(self, counts: dict[str, tuple[int, int]], ok: bool) -> None:
+        """A run of the paper job that saved the ledgers: (rows added, rows settled) per strategy as `save` returned
+        them, and whether the job exited clean. A strategy without counts had no ledger to save: it changed nothing.
+        One transaction, so the run's rows share `finished_at`."""
+        with psycopg.connect(self._url) as conn, conn.cursor() as cur:
+            cur.executemany("INSERT INTO ledger_runs (strategy, added, settled, ok) VALUES (%s, %s, %s, %s)",
+                            [(s, *counts.get(s, (0, 0)), ok) for s in STRATEGIES])
+
+    def last_runs(self) -> dict[str, dict]:
+        """Each strategy's latest run: finished_at (UTC), added, settled, ok. Empty before the first one, and while
+        the web service runs ahead of migration 0009 (a deploy out of order): the catalog is every page's first call."""
+        try:
+            with psycopg.connect(self._url) as conn:
+                rows = conn.execute("SELECT DISTINCT ON (strategy) strategy, finished_at, added, settled, ok"
+                                    " FROM ledger_runs ORDER BY strategy, id DESC").fetchall()
+        except psycopg.errors.UndefinedTable:
+            return {}
+        return {s: {"finished_at": at.astimezone(UTC), "added": added, "settled": settled, "ok": ok}
+                for s, at, added, settled, ok in rows}
 
     def project(self, strategy: str) -> None:
         """Copy the whole ledger into the normalized tables: the backfill, and a no-op when nothing is missing."""
